@@ -1,0 +1,54 @@
+name: 更新新闻
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"      # 每 15 分钟跑一次（GitHub 可能有 1-5 分钟延迟）
+  workflow_dispatch:            # 也可以手动点一下立即跑
+
+permissions:
+  contents: write
+
+concurrency:
+  group: news-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 恢复摘要缓存（避免重复花模型费用）
+        uses: actions/cache@v4
+        with:
+          path: cache.json
+          key: sumcache-${{ github.run_id }}
+          restore-keys: |
+            sumcache-
+
+      - name: 抓取 18 个源并生成页面
+        env:
+          ARK_API_KEY: ${{ secrets.ARK_API_KEY }}
+          ARK_MODEL: ${{ secrets.ARK_MODEL }}
+        run: python cloud_news.py
+
+      - name: 发布到 gh-pages 分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          rm -rf /tmp/pub && mkdir -p /tmp/pub
+          cp -r public/. /tmp/pub/
+          cd /tmp/pub
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=news-radar-bot \
+              -c user.email=news-radar-bot@users.noreply.github.com \
+              commit -qm "news $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          echo "已发布：https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
